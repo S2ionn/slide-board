@@ -450,6 +450,7 @@ let remoteGo = false;
 window.go = function(i){
   if(!remoteGo && !canNav()){ toast("지금은 상대만 슬라이드를 넘길 수 있어요."); return; }
   zStop(); flingStop(); if(ZM.s!==1) zoomTo(1);
+  if(TXE) txCommit();                              /* 글자 칸은 그 칸이 열린 슬라이드에 넣고 닫음(새 슬라이드 위에 남지 않게) */
   pageGo(i); blankUI();
   if(!remoteGo){ if(coLoaded) touched = true; send({type:"go", k:skey()}); }
   drawInk();
@@ -625,6 +626,7 @@ $("pen").addEventListener("click", e=>{
 });
 $("pen").addEventListener("pointerdown", e=>{      /* 글자 칸이 열려 있으면 색·크기·굵기·글꼴 버튼을 눌러도 칸이 닫히지 않게 */
   const b = e.target.closest("button"); if(TXE && b && (b.dataset.c || b.dataset.wt || b.dataset.fn || b.dataset.s)) e.preventDefault();
+  if(TXE && e.target.closest(".pick")) e.preventDefault();   /* 무지개 색 고르기(label 안 input)는 버튼이 아니라 위에서 안 걸렸음 */
 });
 /* 색 고르기 창: 끌면서 고르는 동안(input)은 맨 앞 칸 하나만 바꾸고, 다 고르면(change) 같은 색은 합치고 저장 */
 let picking = null;
@@ -635,6 +637,7 @@ $("pen").addEventListener("input", e=>{
   if(picking!==k){ picking = k; CUSTOM[k].unshift(v); }
   else CUSTOM[k][0] = v;
   sel[k].c = PAL[k].length; buildBar();
+  if(TXE && tool==="tx") txStyle("c", true);        /* 글자 칸이 열려 있으면 고르는 색을 그 글자에 바로(색 고르기 창이 닫히지 않게 칸에 다시 초점은 안 줌) */
 });
 $("pen").addEventListener("change", e=>{
   if(e.target.type!=="color") return;
@@ -644,6 +647,7 @@ $("pen").addEventListener("change", e=>{
   if(pi>=0){ CUSTOM[k] = rest.slice(0, NCUST(k)); sel[k].c = pi; }   /* 기본 색과 같으면 그 칸을 고름 */
   else{ CUSTOM[k] = [v].concat(rest).slice(0, NCUST(k)); sel[k].c = PAL[k].length; }
   buildBar(); saveColors();
+  if(TXE && tool==="tx") txStyle("c");
 });
 $("eraseMenu").addEventListener("click", e=>{
   const b = e.target.closest("button"); if(!b) return;
@@ -1240,6 +1244,7 @@ function redoInk(){
   (UNDO[k] ||= []).push(act); drawInk();
 }
 function clearInk(){
+  if(SEL){ SEL = null; kickFx(); }                 /* 올가미로 골라 둔 것도 바로 풀기(되돌리기·다시 실행과 같게) */
   const k = skey(), a = INK[k] || []; if(!a.length) return;
   pushAct(k, {a:"rm", list:a.map((st,i)=>({st, i})).reverse()});
   INK[k] = []; send({type:"clear", k}); drawInk();
@@ -1290,7 +1295,8 @@ function txOpen(q, old){                           /* old: 이미 넣은 글자�
     if(e.key==="Enter" && !e.shiftKey && !e.isComposing){ e.preventDefault(); txCommit(); }
     else if(e.key==="Escape"){ e.preventDefault(); txCommit(true); }
   });
-  el.addEventListener("blur", ()=>setTimeout(()=>{ if(TXE && TXE.el===el) txCommit(); }, 0));
+  /* 칸 밖을 누르면 넣기. 단, 색 고르기 창(운영체제 창)이 떠서 브라우저 창 자체가 초점을 잃은 때는 닫지 않음(돌아오면 이어서 씀) */
+  el.addEventListener("blur", ()=>setTimeout(()=>{ if(TXE && TXE.el===el && document.hasFocus() && !document.activeElement?.closest?.(".pick")) txCommit(); }, 0));
   bd.appendChild(el); bd.appendChild(xb); TXE = {el, xb, x:x0, y:y0, k:skey(), fs, fw, ff, c, st:old || null}; grow();
   if(old){ doneSig = ""; drawInk(); }
   setTimeout(()=>{ el.focus(); if(old){ const n = el.value.length; el.setSelectionRange(n, n); } }, 0);
@@ -1298,10 +1304,10 @@ function txOpen(q, old){                           /* old: 이미 넣은 글자�
 function txLook(el, fs, fw, ff, c){
   el.style.font = TXFONT(fs, fw, ff); el.style.color = c; el.style.webkitTextStroke = fw===2 ? (fs*.07) + "px " + c : "";
 }
-function txStyle(kind){                            /* 글자 칸이 열린 채 색·크기·굵기·글꼴 버튼을 누르면 그것만 그 글자에 바로 */
+function txStyle(kind, keepFocus){                            /* 글자 칸이 열린 채 색·크기·굵기·글꼴 버튼을 누르면 그것만 그 글자에 바로 */
   const E = TXE; if(!E || !kind) return;
   if(kind==="c") E.c = colorOf("pen"); else if(kind==="fs") E.fs = SIZES.tx[sel.tx.s]; else if(kind==="fw") E.fw = TXW; else if(kind==="ff") E.ff = TXFN;
-  txLook(E.el, E.fs, E.fw, E.ff, E.c); E.el.grow && E.el.grow(); E.el.focus();
+  txLook(E.el, E.fs, E.fw, E.ff, E.c); E.el.grow && E.el.grow(); if(!keepFocus) E.el.focus();
 }
 function txCommit(cancel){
   const E = TXE; if(!E) return; TXE = null;
@@ -2079,7 +2085,9 @@ setInterval(cloudPush, 3000);
 addEventListener("pagehide", ()=>{                 /* 닫을 때 못 올린 것이 있으면 마지막으로 한 번 */
   if(!cloudRoom || cloudRoom!==room || storeSig()===cloudSig) return;
   const rec = inkRecord();
-  try{ navigator.sendBeacon(cloudUrl(cloudRoom) + "?x-http-method-override=" + (rec ? "PUT" : "DELETE"), rec ? JSON.stringify(rec) : ""); }catch(e){}
+  /* sendBeacon은 늘 POST로 나가서 덮어쓰기(PUT)·지우기(DELETE)를 주소 뒤 꼬리표로 알려야 했음 → 평소 저장(cloudPush)과 똑같이 PUT·DELETE로 보냄.
+     keepalive: 창이 닫혀도 끝까지 보냄(보낼 수 있는 크기는 sendBeacon과 같은 64KB까지) */
+  try{ fetch(cloudUrl(cloudRoom), rec ? {method:"PUT", body:JSON.stringify(rec), keepalive:true} : {method:"DELETE", keepalive:true}).catch(()=>{}); }catch(e){}
 });
 addEventListener("pagehide", ()=>storeInk(true));
 document.addEventListener("visibilitychange", ()=>{ if(document.hidden) storeInk(true); });
