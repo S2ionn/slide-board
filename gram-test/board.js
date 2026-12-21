@@ -783,7 +783,9 @@ function drawTip(st, f, pred){
 }
 function inkTrail(e, st, r){                        /* Ink API: 지금 그린 끝(이 이벤트 자리)부터 펜까지 운영체제가 이어 그림 */
   if(!PRES || e.pointerType!=="pen" || !e.isTrusted) return;
-  try{ PRES.updateInkTrailStartPoint(e, {color:st.c, diameter:Math.max(1, st.w * r.width/1280)}); }catch(err){}
+  /* 색연필은 결이 있어 꽉 찬 색보다 옅게 보이므로 운영체제가 잇는 선도 옅게(진한 선이 앞서가다 옅어지는 깜빡임 방지) */
+  const c = st.t==="pc" && /^#[0-9a-f]{6}$/i.test(st.c) ? `rgba(${[1,3,5].map(i=>parseInt(st.c.slice(i, i+2), 16)).join(",")},.55)` : st.c;
+  try{ PRES.updateInkTrailStartPoint(e, {color:c, diameter:Math.max(1, st.w * (st.t==="pc" ? .9 : 1) * r.width/1280)}); }catch(err){}
 }
 /* 펜이 움직일 때(pointermove 안에서 바로): 새로 정해진 앞부분만 덧그리고 끝부분만 새로. 안 되는 경우(상대가 긋는 중 등)는 false → 평소대로 전부 다시 그림 */
 function incStep(e, r){
@@ -791,8 +793,10 @@ function incStep(e, r){
   if(!I || I.st!==st || !incOk(st) || st.k!==I.k || I.k!==skey() || I.sig!==doneSig || drawQ) return false;
   for(const id in LIVE) if(LIVE[id].k===I.k) return false;
   const f = incFixed(st);
-  if(f > I.f){ ctx.setTransform(RES,0,0,RES,0,0); incDraw(st, ctx, I.f, f); I.f = f; }
-  drawTip(st, f, PRES ? null : (e.getPredictedEvents?.() || []).map(x=>pos(x, r)));
+  /* 색연필은 4점 묶음마다 따로 칠하는 획이라 바로 덧그려도 다 그은 모양과 같음.
+     펜은 조각마다 잘라 그리면 이음매 가장자리가 두 번 칠해져 살짝 굵고 거칠어 보였다가 펜을 떼면 바뀜 → 64조각씩 모아서만 판서 판에 옮김 */
+  if(f > I.f && (st.t==="pc" || f - I.f >= 64)){ ctx.setTransform(RES,0,0,RES,0,0); incDraw(st, ctx, I.f, f); I.f = f; }
+  drawTip(st, I.f, PRES ? null : (e.getPredictedEvents?.() || []).map(x=>pos(x, r)));
   inkTrail(e, st, r);
   return true;
 }
@@ -918,10 +922,18 @@ function recognize(st){
 
 /* ---------- 입력 ---------- */
 const SMOOTH = .42;                               /* 선 보정: 1이면 보정 없음, 작을수록 더 매끈 */
+/* 펜(태블릿 펜)은 빠르게 그을수록 보정을 줄임(최대 .85): 천천히 쓸 땐 떨림을 잡고, 빠르게 그을 땐 선이 펜에 바로 붙어 오고
+   글자 모서리가 뭉개지지 않게. 늘 .42면 빠른 획에서 선 끝이 펜보다 처져 따라오다 뒤늦게 휘어 들어와 출렁여 보였음. 마우스는 예전 그대로 */
+const smoothK = (st, L, q)=>{
+  if(st.t==="er") return 1;                        /* 지우개는 보정 없이 커서(동그라미) 자리를 그대로 지움 */
+  if(!st.pen) return SMOOTH;
+  const u = Math.min(1, Math.max(0, (Math.hypot(q[0]-L[0], q[1]-L[1]) - 1.5) / 6));
+  return SMOOTH + (.85 - SMOOTH) * u;
+};
 let holdT = 0, holdAt = null;
 function addPt(q){
   const L = stroke.pts[stroke.pts.length-1], lp = L[2] ?? .5, qp = q[2] ?? .5;
-  const k = stroke.t==="er" ? 1 : SMOOTH;          /* 지우개는 보정 없이 커서(동그라미) 자리를 그대로 지움 */
+  const k = smoothK(stroke, L, q);
   const s = [L[0] + (q[0]-L[0])*k, L[1] + (q[1]-L[1])*k, lp + (qp-lp)*k];
   stroke.raw = q;
   if(Math.hypot(s[0]-L[0], s[1]-L[1]) >= .8) stroke.pts.push(s);
@@ -1011,6 +1023,8 @@ function startStroke(e){
   const c = base==="er" ? "#000" : colorOf(k);
   stroke = {t:base, c, w:SIZES[base][sel[base].s], pts:[q], k:skey(), id:ME + Date.now().toString(36), o:ME};
   Object.defineProperty(stroke, "t0", {value:performance.now(), enumerable:false});   /* 시작 시각(저장·전송엔 안 들어감) */
+  Object.defineProperty(stroke, "pen", {value:e.pointerType==="pen", enumerable:false});   /* 태블릿 펜으로 긋는지(선 보정용, 저장·전송엔 안 들어감) */
+  rawFed = false;
   if(tool==="shape"){ stroke.shape = shapeKind; stroke.x0 = q[0]; stroke.y0 = q[1]; stroke.closed = shapeKind==="tri" || shapeKind==="heart" || shapeKind==="star" || (shapeKind==="circle" && base!=="pc"); }
   if((base==="pen" || base==="pc") && tool!=="er") TEXTR = textRects();   /* 밑줄 맞추기용 글자 위치 */
   holdAt = q; clearTimeout(holdT);
@@ -1041,10 +1055,22 @@ ink.addEventListener("pointermove", e=>{
   else if(stroke.snap==="line") stroke.pts = underline(stroke.pts[0], hv(stroke.pts[0], q, 15));
   else if(stroke.snap) return;
   else {
+    if(rawFed) return;                             /* 이미 pointerrawupdate에서 받아 그림(아래) */
     const ev = e.getCoalescedEvents?.() || []; (ev.length ? ev : [e]).forEach(x=>addPt(pos(x, r)));
     if(incStep(e, r)){ sendLive(); return; }      /* 펜·색연필: 다음 화면을 기다리지 않고 바로, 바뀐 곳만 그림 */
   }
   drawSoon(); sendLive();
+});
+/* 펜·색연필을 자유롭게 긋는 동안은 pointerrawupdate로 받음(크롬·엣지, https).
+   pointermove는 브라우저가 다음 화면 직전에 모아서 한 번에 주므로 최대 한 화면(약 16ms) 늦음. rawupdate는 펜 신호가 오는 즉시 옴 */
+let rawFed = false;
+if("onpointerrawupdate" in window) ink.addEventListener("pointerrawupdate", e=>{
+  if(e.pointerType==="touch" || !stroke || activeId===null || e.pointerId!==activeId) return;
+  if(!incOk(stroke) || (tool!=="pen" && tool!=="pc")) return;   /* 도형·직선·꾹 눌러 정리된 획·형광펜·지우개는 pointermove에서 */
+  rawFed = true;
+  const r = ink.getBoundingClientRect(), ev = e.getCoalescedEvents?.() || [];
+  (ev.length ? ev : [e]).forEach(x=>addPt(pos(x, r)));
+  if(incStep(e, r)) sendLive(); else { drawSoon(); sendLive(); }
 });
 let drawQ = 0;                                    /* 긋는 중 다시 그리기는 한 화면(프레임)에 한 번만 */
 function drawSoon(){ if(!drawQ) drawQ = requestAnimationFrame(()=>{ drawQ = 0; if(!eraseStep()) drawInk(); }); }
