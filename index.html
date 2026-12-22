@@ -1,30 +1,28 @@
 <!DOCTYPE html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="page-lock" content="1">
 <title>판서 칠판</title>
 <style>
-html,body{margin:0;height:100%;background:#2a2f38;overflow:hidden;word-break:keep-all;overflow-wrap:break-word}
-#stage{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0}
-.slide{position:absolute;inset:0;background:#fff;display:none;overflow:hidden}
-.slide.on{display:block}
-#ui #koBtn,#ui #ntBtn{display:none}
-.slide.grid{background-image:linear-gradient(#eef1f6 1px,transparent 1px),linear-gradient(90deg,#eef1f6 1px,transparent 1px);background-size:40px 40px}
-.slide .bk{display:none!important}
-.slide .ft{position:absolute;right:24px;bottom:14px;font:14px "Malgun Gothic",sans-serif;color:#9aa1b0}
-.slide .ft{font-size:0}.slide .ft .pg{font-size:14px}
-@media print{html,body{height:auto;overflow:visible;background:#fff}#stage{position:static;transform:none!important}.slide{display:block!important;position:relative;width:1280px;height:720px;break-after:page}}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#fffdf5;color:#222;font-family:"IM혜민 Regular","IM_Hyemin-Regular","Malgun Gothic","Apple SD Gothic Neo",sans-serif;word-break:keep-all;overflow-wrap:break-word}
+form{width:min(320px,86vw)}h1{font-size:24px;line-height:1.35;margin:0 0 14px}
+div{display:flex;gap:6px}input{flex:1;min-width:0;font:inherit;font-size:18px;padding:9px 10px;border:1px solid #aaa58f;border-radius:4px;background:#fff}
+button{font:inherit;font-size:18px;padding:9px 14px;border:1px solid #aaa58f;border-radius:4px;background:#fff0b0;color:#222;cursor:pointer;white-space:nowrap}
+p{margin:10px 0 0;min-height:24px;color:#c4373b}
 </style></head><body>
-<div id="stage"><section class="slide grid on"></section></div>
-<div id="ui"></div>
+<form hidden><h1>판서 칠판</h1><div><input type="password" aria-label="비밀번호" placeholder="비밀번호" autocomplete="current-password" required><button>열기</button></div><p role="alert"></p></form>
 <script>
-const stage=document.getElementById('stage');
-const slides=[...document.querySelectorAll('#stage .slide')];
-const SS=slides.map((s,i)=>({raw:'board'+i}));
-let cur=0;
-function fit(){const s=Math.min(innerWidth/1280,innerHeight/720);stage.style.transform=`translate(${(innerWidth-1280*s)/2}px,${(innerHeight-720*s)/2}px) scale(${s})`}
-function go(i){cur=Math.max(0,Math.min(slides.length-1,i));slides.forEach((s,k)=>s.classList.toggle('on',k===cur))}
-function tg(c){document.body.classList.toggle(c)}
-addEventListener('resize',fit);fit();
-addEventListener('keydown',e=>{if(e.target.closest&&e.target.closest('input,textarea'))return;if(e.key==='ArrowRight'||e.key==='PageDown')go(cur+1);else if(e.key==='ArrowLeft'||e.key==='PageUp')go(cur-1)});
-</script>
-<script src="board.js"></script>
-</body></html>
+(()=>{
+const K="총론:열쇠", F="index.html.bin", SALT=Uint8Array.from("a093bff7fa86075606f6f21797c4dffa".match(/../g),x=>parseInt(x,16)), f=document.querySelector("form"), i=f.querySelector("input"), b=f.querySelector("button"), p=f.querySelector("p"), S=crypto.subtle;
+const load=()=>fetch(F,{cache:"no-cache"}).then(r=>{ if(!r.ok) throw Error("net"); return r.arrayBuffer(); });
+let data=load(); data.catch(()=>{});
+const open=async raw=>{ const d=await data, k=await S.importKey("raw",raw,"AES-GCM",false,["decrypt"]); return new TextDecoder().decode(await S.decrypt({name:"AES-GCM",iv:d.slice(0,12)},k,d.slice(12))); };
+const show=h=>{ document.open(); document.write(h); document.close(); };
+const form=()=>{ f.hidden=false; if(top===self) i.focus(); };
+f.onsubmit=async e=>{ e.preventDefault(); if(b.disabled) return; b.disabled=true; b.textContent="여는 중"; p.textContent=""; let h, raw;
+  try{ raw=await S.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:SALT,iterations:2000000},await S.importKey("raw",new TextEncoder().encode(i.value.trim()),"PBKDF2",false,["deriveBits"]),256); h=await open(raw); }
+  catch(x){ const bad=x.name==="OperationError"; p.textContent=bad?"비밀번호가 다릅니다.":"파일을 불러오지 못했습니다."; if(!bad){ data=load(); data.catch(()=>{}); } b.disabled=false; b.textContent="열기"; i.select(); return; }
+  try{ localStorage.setItem(K,btoa(String.fromCharCode(...new Uint8Array(raw)))); }catch(x){}
+  show(h); };
+let s=null; try{ s=localStorage.getItem(K); }catch(x){}
+if(!s) form(); else open(Uint8Array.from(atob(s),c=>c.charCodeAt(0))).then(show,form);
+})();
+</script></body></html>
